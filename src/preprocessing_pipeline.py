@@ -145,7 +145,7 @@ def objetivo_observado(diario):
     return datos
 
 
-def preparar_base_diaria(archivos, fin, detector, recuperar_cierres=False, anclas=None, lectura=None):
+def preparar_base_diaria(archivos, fin, detector, recuperar_cierres=False, anclas=None, lectura=None, hojas=None):
     """Base diaria sin imputar ni escalar; cutoff obligatorio para ambas fechas.
 
     Las anclas son candidatas hasta su confirmación. El detector es un parámetro
@@ -155,12 +155,12 @@ def preparar_base_diaria(archivos, fin, detector, recuperar_cierres=False, ancla
     archivos = list(map(Path, archivos))
     if pd.Timestamp(detector['fin_calibracion']) > pd.Timestamp(fin):
         raise ValueError('Detector calibrado después del corte de datos')
-    perfiles, mapa = lectura if lectura is not None else leer_bloques_diarios(archivos, fin, anclas)
+    perfiles, mapa = lectura if lectura is not None else leer_bloques_diarios(archivos, fin, anclas, hojas=hojas)
     corte = pd.Timestamp(fin)
     assert perfiles.fecha.max() <= corte and perfiles.fecha_original.max() <= corte
     assert mapa.fecha.max() <= corte and mapa.fecha_original.max() <= corte
     seleccion, control = seleccionar_perfiles(perfiles, detector, recuperar_cierres)
-    X = integrar_cierres_diarios(archivos, mapa, seleccion)
+    X = integrar_cierres_diarios(archivos, mapa, seleccion, hojas=hojas)
     for k in (3, 6, 12):
         seleccion[f'frio_ultimas_{k}h'] = seleccion.perfil.map(lambda p: p[CIERRE] - p[(24-k)*3600])
     datos = seleccion.drop(columns='perfil').join(X, on='fecha', validate='one_to_one')
@@ -755,6 +755,91 @@ def aplicar_transformacion_derivada(X, nuevas_features, medianas_derivadas, umbr
     resultado = limpiar_valores_derivados(X, nuevas_features)
     resultado[nuevas_features], _ = aplicar_umbrales_extremos(resultado[nuevas_features], umbrales_derivadas)
     return aplicar_imputacion_derivada(resultado, nuevas_features, medianas_derivadas, indicadores_derivadas)
+
+# Contrato de inferencia: dependencias de las características efectivamente elegidas.
+def columnas_requeridas(preparacion):
+    from auxiliar_functions import HOJAS
+    dependencias = {
+        'Ratio | Frio sobre Servicios': ['EE | Servicios (Kw)'],
+        'Ratio | Aire sobre Servicios': ['EE | Aire (Kw)', 'EE | Servicios (Kw)'],
+        'Ratio | Envasado sobre Planta': ['EE | Envasado (Kw)', 'EE | Planta (Kw)'],
+        'Ratio | Frio por Hl Bodega': ['Produccion | Hl Producido Bodega'],
+        'Interaccion | Frio x Mycom 7': ['Mycom | KW Mycom 7'],
+        'Interaccion | Frio x Produccion Bodega': ['Produccion | Hl Producido Bodega'],
+        'Interaccion | Aire x Cerveza Envasada': ['EE | Aire (Kw)', 'Produccion | Hl Cerveza Envasada'],
+    }
+    for k in ('EE', 'Agua', 'ET', 'Aire'):
+        dependencias[f'Eficiencia | Desviacion {k} Planta (%)'] = [f'KPI | {k} Planta / Hl', f'KPI | Meta {k} Planta']
+    raw = set(preparacion.historia_.columns)
+    insumos = set()
+    for c in preparacion.get_feature_names_out():
+        c = str(c).removesuffix('__faltante')
+        if c in raw:
+            insumos.add(c)
+        elif c in dependencias:
+            insumos.update(dependencias[c])
+        elif not c.startswith(('Lag | Frio ', 'Media | Frio ', 'Nivel | ', 'Calendario | ')):
+            raise ValueError(f'Dependencia no reconocida: {c}')
+    requeridas = {'Consolidado EE': {'DIA', 'HORA', 'Frio (Kw)'}}
+    hojas = {v:k for k,v in HOJAS.items()}
+    hojas['Energia'] = 'Totalizadores Energia'
+    for c in sorted(insumos):
+        if c in {'frio_kw', 'frio_estimado'} or c.startswith('frio_ultimas_'):
+            continue
+        pref, separador, nombre = c.partition(' | ')
+        if not separador or pref not in hojas:
+            raise ValueError(f'No se reconoce la columna original de {c}')
+        requeridas.setdefault(hojas[pref], {'DIA','HORA'}).add(nombre)
+    return requeridas
+
+
+def validar_archivos_prediccion(archivos, requeridas):
+    """Contrato por nombres; para un lote de fuentes, las columnas industriales
+    deben existir en al menos una fuente (como en la consolidación histórica).
+    Cada fuente requiere las hojas y cabeceras temporales utilizadas.
+    """
+    from auxiliar_functions import metadatos_excel, cabeceras_fila
+    import zipfile
+    from lxml import etree as ET
+    cobertura = {h:set() for h in requeridas}
+    for archivo in map(Path, archivos):
+        if not archivo.is_file(): raise FileNotFoundError(f'No existe el Excel: {archivo}')
+        if archivo.suffix.lower() not in ('.xlsx','.xlsm'):
+            raise ValueError(f'Formato Excel no admitido: {archivo.name}')
+        with zipfile.ZipFile(archivo) as z:
+            ss, rutas = metadatos_excel(z)
+            faltan = set(requeridas)-rutas.keys()
+            if faltan: raise ValueError(f'{archivo.name}: faltan hojas {sorted(faltan)}')
+            for hoja in requeridas:
+                with z.open(rutas[hoja]) as f:
+                    fila = next(ET.iterparse(f, events=('end',), tag='{*}row'), None)
+                    cols = set(cabeceras_fila(fila[1],ss)) if fila is not None else set()
+                esenciales = {'DIA','HORA'} | ({'Frio (Kw)'} if hoja=='Consolidado EE' else set())
+                if esenciales-cols:
+                    raise ValueError(f'{archivo.name}, hoja {hoja}: faltan columnas {sorted(esenciales-cols)}')
+                if 'Vapor _Vapor_L5 (KG)' in cols: cols.add('Vapor_L5 (KG)')
+                cobertura[hoja].update(cols)
+    for hoja, cols in requeridas.items():
+        faltan=cols-cobertura[hoja]
+        if faltan: raise ValueError(f'Hoja {hoja}: faltan columnas necesarias {sorted(faltan)}')
+
+
+def preparar_prediccion(archivos, paquete, fin=None):
+    """Misma base y transformadores de entrenamiento, sin fit en inferencia."""
+    archivos = [Path(archivos)] if isinstance(archivos,(str,Path)) else list(map(Path,archivos))
+    if not archivos: raise ValueError('Indicar al menos un Excel')
+    if len({p.name for p in archivos}) != len(archivos): raise ValueError('Los Excel deben tener nombres distintos')
+    preparacion = paquete['preparacion']
+    requeridas = columnas_requeridas(preparacion)
+    validar_archivos_prediccion(archivos,requeridas)
+    base, control = preparar_base_diaria(archivos, fin or '2262-04-11', paquete['detector'],
+                        recuperar_cierres=paquete['recuperar_cierres'], hojas=requeridas)
+    X = separar_predictores_diarios(base)
+    Z = preparacion.transform(X)
+    if list(Z.columns)!=list(paquete['features']) or not np.isfinite(Z.to_numpy()).all():
+        raise ValueError('Características incompatibles con el modelo registrado')
+    return Z, X.frio_kw, base, control
+
 
 if __name__ == "__main__":
     main_revision()
