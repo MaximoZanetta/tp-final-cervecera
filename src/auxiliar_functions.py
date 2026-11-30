@@ -44,22 +44,38 @@ def fecha(v):
         try:return date.fromisoformat(v[:10])
         except (ValueError,TypeError):return None
 
+def texto_celda(c, strings):
+    v = c.findtext('{*}v')
+    if c.get('t') == 's' and v is not None:
+        return strings[int(v)]
+    if c.get('t') == 'inlineStr':
+        return ''.join(c.xpath('.//*[local-name()="t"]/text()'))
+    return v
+
+
+def cabeceras_fila(r, strings):
+    cols = {}
+    for c in r:
+        n = (texto_celda(c, strings) or '').strip()
+        if not n: continue
+        if n in cols: raise ValueError(f'Columna duplicada: {n}')
+        cols[n] = re.sub(r'\d+$', '', c.get('r'))
+    return cols
+
+
 def leer_temporal(z,ruta,strings):
-    def val(c):
-        v=c.find('{*}v');t=v.text if v is not None else None
-        if c.get('t')=='s' and t is not None:return strings[int(t)]
-        if c.get('t')=='inlineStr':return ''.join(c.xpath('.//*[local-name()="t"]/text()'))
-        return t
     with z.open(ruta) as f:
         for _,r in ET.iterparse(f,events=('end',),tag='{*}row'):
-            i=int(r.get('r'));ab={}
-            for c in r:
-                ref=c.get('r','')
-                if ref in (f'A{i}',f'B{i}'):ab[ref[0]]=val(c)
-                else:break
+            i=int(r.get('r'))
             if i==1:
-                if ab.get('A')!='DIA' or ab.get('B')!='HORA':raise ValueError(f'Encabezados inesperados {ruta}: {ab}')
-            else:yield i,fecha(ab.get('A')),hora(ab.get('B'))
+                cols=cabeceras_fila(r,strings)
+                faltan={'DIA','HORA'}-cols.keys()
+                if faltan: raise ValueError(f'{ruta}: faltan columnas {sorted(faltan)}')
+                d,h=cols['DIA'],cols['HORA']
+            else:
+                valores={re.sub(r'\d+$','',c.get('r')):texto_celda(c,strings)
+                         for c in r if c.get('r') in (f'{d}{i}',f'{h}{i}')}
+                yield i,fecha(valores.get(d)),hora(valores.get(h))
             r.clear()
             while r.getprevious() is not None:del r.getparent()[0]
 
@@ -83,14 +99,14 @@ def cierres(z,ruta,strings,req):
             if i>ultimo:break
             if i==1:
                 for c in r:
-                    v=c.findtext('{*}v')
-                    if c.get('t')=='s' and v is not None and strings[int(v)]=='Frio (Kw)':col=c.get('r')[:-1];break
+                    v=texto_celda(c,strings)
+                    if v and v.strip()=='Frio (Kw)':col=re.sub(r'\d+$','',c.get('r'));break
                 if col is None:raise ValueError('Falta Frio (Kw)')
             elif i in req:
                 for c in r:
                     if c.get('r')==f'{col}{i}':
                         try:
-                            v=float(c.findtext('{*}v'))
+                            v=float(texto_celda(c,strings))
                             if math.isfinite(v):out[i]=v
                         except (TypeError,ValueError):pass
                         break
@@ -139,6 +155,9 @@ def leer(z,ruta,strings,filas,pref):
             i=int(r.get('r'))
             if i>ultimo:break
             if i==1:
+                cabeceras=cabeceras_fila(r,strings)
+                if 'HORA' not in cabeceras: raise ValueError(f'{ruta}: falta HORA')
+                col_hora=cabeceras['HORA']
                 for c in r:
                     n=(txt(c) or '').strip()
                     if incluir(pref,n):cols[re.sub(r'\d+$','',c.get('r'))]=f'{pref} | {n}'
@@ -147,7 +166,7 @@ def leer(z,ruta,strings,filas,pref):
                 vv={};h=None
                 for c in r:
                     k=re.sub(r'\d+$','',c.get('r'))
-                    if k=='B':h=hora(txt(c))
+                    if k==col_hora:h=hora(txt(c))
                     if k in cols:
                         raw=txt(c);status='vacio' if raw is None or not str(raw).strip() else 'no_numerico'
                         try:
@@ -302,3 +321,111 @@ def energia(p,sub):
         req={int(r.fila_fin):r.fecha_candidata for r in sub.itertuples() if r.completo}
         _,vs=leer(z,ruta,ss,req,'Energia')
         return {d:{c:v[0] for c,v in row.items()} for d,row in vs.items()}
+
+
+# Lectura e integración compartidas para la revisión del pipeline.
+def metadatos_excel(z):
+    """Resuelve las rutas OOXML sin depender del orden de las hojas."""
+    ss = [''.join(x.xpath('.//*[local-name()="t"]/text()'))
+          for x in ET.fromstring(z.read('xl/sharedStrings.xml'))] if 'xl/sharedStrings.xml' in z.namelist() else []
+    relaciones = {r.get('Id'): r.get('Target') for r in
+                  ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))}
+    rutas = {}
+    for s in ET.fromstring(z.read('xl/workbook.xml')).findall('.//{*}sheet'):
+        t = relaciones[s.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id')]
+        rutas[s.get('name')] = t.lstrip('/') if t.startswith('/') else 'xl/' + t
+    return ss, rutas
+
+
+def bloques_hasta(z, ruta, ss, fin, ancla=None):
+    """Segmenta por orden de fila; conserva solo bloques dentro de ambos cortes.
+
+    El ancla representa una hipótesis explícita, no una fecha certificada.
+    """
+    grupos, _, _ = segmentar(leer_temporal(z, ruta, ss))
+    if not grupos:
+        return []
+    inicio = pd.Timestamp(ancla or grupos[0][0][1]).date()
+    salida = []
+    for j, b in enumerate(grupos):
+        original = b[0][1]
+        candidata = inicio + timedelta(days=j)
+        if max(original, candidata) <= fin:
+            salida.append((j + 1, original, candidata, b))
+    return salida
+
+
+def leer_bloques_diarios(archivos, fin, anclas=None, hojas=None):
+    """Perfiles de Frío y mapa de bloques para cada fuente, sin leer consumos futuros."""
+    fin = pd.Timestamp(fin).date()
+    anclas = anclas or {}
+    hojas = list(HOJAS) if hojas is None else list(hojas)
+    perfiles, mapa = [], []
+    for p in map(Path, archivos):
+        with zipfile.ZipFile(p) as z:
+            ss, rutas = metadatos_excel(z)
+            faltan=(set(hojas)|{'Consolidado EE'})-rutas.keys()
+            if faltan: raise ValueError(f'{p.name}: faltan hojas {sorted(faltan)}')
+            ee = bloques_hasta(z, rutas['Consolidado EE'], ss, fin, anclas.get(p.name))
+            secuencia = [(j, o, d) for j, o, d, _ in ee]
+            filas = {i: None for _, _, _, b in ee for i, _, _ in b}
+            valores = cierres(z, rutas['Consolidado EE'], ss, filas)
+            for j, o, d, b in ee:
+                perfil, calidad = clasificar([(i, h, valores.get(i)) for i, _, h in b])
+                orden = [h for _, _, h in b]
+                calidad['valido_completo'] &= orden == HORAS
+                calidad['prefijo_valido'] &= orden == HORAS[:-1]
+                perfiles.append(dict(archivo=p.name, bloque=j, fecha_original=pd.Timestamp(o),
+                                    fecha=pd.Timestamp(d), perfil=perfil, **calidad))
+            for hoja in hojas:
+                grupos = ee if hoja == 'Consolidado EE' else bloques_hasta(
+                    z, rutas[hoja], ss, fin, anclas.get(p.name))
+                if [(j, o, d) for j, o, d, _ in grupos] != secuencia:
+                    raise ValueError(f'Bloques no alineados en {p.name}: {hoja}')
+                for j, o, d, b in grupos:
+                    orden = [h for _, _, h in b]
+                    mapa.append(dict(archivo=p.name, hoja=hoja, bloque=j,
+                                     fecha_original=pd.Timestamp(o), fecha=pd.Timestamp(d),
+                                     fila_fin=b[-1][0], completo=orden == HORAS))
+    return pd.DataFrame(perfiles), pd.DataFrame(mapa)
+
+
+def integrar_cierres_diarios(archivos, mapa, seleccion, hojas=None):
+    """Lee cierres observados de las hojas del mismo archivo y bloque elegido.
+
+    No rellena faltantes ni mezcla fuentes. Los KPI no se extrapolan.
+    """
+    hojas = list(HOJAS) if hojas is None else list(hojas)
+    registros = {}
+    columnas = set()
+    for p in map(Path, archivos):
+        fechas = set(seleccion.loc[seleccion.archivo_origen.eq(p.name), 'fecha'])
+        with zipfile.ZipFile(p) as z:
+            ss, rutas = metadatos_excel(z)
+            for hoja in hojas:
+                pref=HOJAS[hoja]
+                sub = mapa.loc[mapa.archivo.eq(p.name) & mapa.hoja.eq(hoja)
+                               & mapa.fecha.isin(fechas) & mapa.completo]
+                filas = dict(zip(sub.fila_fin.astype(int), sub.fecha))
+                if hoja == 'Totalizadores Energia':
+                    pref = 'Energia'
+                cols, valores = leer(z, rutas[hoja], ss, filas, pref)
+                def nombre(c):
+                    return c.replace('Energia | ', 'Mycom | ', 1) if re.fullmatch(r'Energia \| KW Mycom [1-7]', c) else c
+                columnas.update(nombre(c) for c in cols)
+                for d, v in valores.items():
+                    registros.setdefault(d, {}).update({nombre(c): x[0] for c, x in v.items()})
+    X = pd.DataFrame.from_dict(registros, orient='index').reindex(
+        index=pd.DatetimeIndex(seleccion.fecha), columns=sorted(columnas))
+    viejo, nuevo = 'GasVapor | Vapor _Vapor_L5 (KG)', 'GasVapor | Vapor_L5 (KG)'
+    if viejo in X:
+        if nuevo not in X:
+            X = X.rename(columns={viejo: nuevo})
+        else:
+            ambos = X[viejo].notna() & X[nuevo].notna()
+            if not np.allclose(X.loc[ambos, viejo], X.loc[ambos, nuevo], rtol=0, atol=1e-6):
+                raise ValueError('Conflicto entre alias Vapor L5')
+            X[nuevo] = X[nuevo].combine_first(X[viejo])
+            X = X.drop(columns=viejo)
+    X.index.name = 'fecha'
+    return X
