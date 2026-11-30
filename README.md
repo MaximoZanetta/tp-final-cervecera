@@ -1,430 +1,195 @@
-# Predicción de Consumo Energético Industrial
+# Predicción de consumo energético industrial
 
 **Trabajo Práctico Final 2026 — Laboratorio de Datos II**
 
-## Objetivo
+Predicción del consumo diario de refrigeración (`Frio (Kw)`) de una planta cervecera para el día D+1, utilizando información disponible hasta el cierre del día D.
 
-Desarrollar un modelo de aprendizaje automático capaz de predecir el consumo energético diario del sistema de refrigeración de una planta cervecera para el día siguiente (D+1).
+## Resultados — v2.0.0
 
-Para ello se utilizan registros históricos de totalizadores industriales correspondientes al período 2020–2023, incluyendo información de electricidad, producción, refrigeración, agua, aire comprimido, gas, vapor e indicadores de eficiencia energética.
+| Modelo | MAE en Test interno |
+|---|---:|
+| Persistencia | 3287,63 |
+| Media móvil de 7 días | 3014,69 |
+| **LASSO (alpha = 100)** | **2930,67** |
 
-## Tecnologías
+Evaluación sobre los mismos 163 pares observados, del 07/05/2023 al 23/10/2023 (fechas D del calendario candidato). Mejora frente al mejor baseline: **2,79 %**. MAE de validación: 1911,95. El resultado interno es inferior a 3000, pero no demuestra el cumplimiento de la meta en el Test oculto 2024–2025, que no se ha utilizado. 
 
-- Python 3.12
-- Pandas y NumPy
-- Scikit-learn
-- Matplotlib y Seaborn
-- Jupyter Notebook
-- Git y GitHub
+## 1. Clonar e instalar
 
-Para el entrenamiento y la optimización de modelos también se utilizan XGBoost, LightGBM y Optuna. Los modelos entrenados se serializan mediante Joblib y se documentan en un registro local de modelos.
-
-## Instalación
-
-### 1. Clonar el repositorio
-
-Con Git y Conda instalados, ejecutar:
+Con Git y Conda instalados:
 
 ```bash
 git clone https://github.com/MaximoZanetta/tp-final-cervecera.git
 cd tp-final-cervecera
-```
-
-### 2. Crear y activar el entorno de trabajo
-
-```bash
-conda create -n cervecera_env python=3.12
+conda create -n cervecera_env python=3.12 -y
 conda activate cervecera_env
 python -m pip install uv
 uv pip install -r requirements.txt
-```
-
-Comprobar que se está usando Python 3.12 en el entorno activado:
-
-```bash
 python --version
 ```
 
-Para trabajar con los notebooks, registrar el kernel:
+Ejecutar todos los comandos desde la raíz del repositorio con `cervecera_env` activado. Para usar Jupyter, puede registrarse el kernel:
 
 ```bash
 python -m ipykernel install --user --name cervecera_env --display-name cervecera_env
 ```
 
-Todos los comandos siguientes se ejecutan desde la raíz del repositorio, con `cervecera_env` activado. Los ejemplos que utilizan `del` están escritos para Windows (CMD o Anaconda Prompt).
+## 2. Datos e integridad
 
-## Datos
-
-Los archivos Excel originales fueron proporcionados por la cátedra como material del Trabajo Práctico Final. No se incluyen en GitHub: se deben obtener del material de la materia y colocar dentro de `data/`, respetando exactamente los nombres de los archivos utilizados por este proyecto (pueden diferir de los nombres indicados en la consigna):
-
-- `Totalizadores Planta 2020_2022.xlsx`
-- `Totalizadores Planta - 2021_2023.xlsx`
-- `Totalizadores Planta 2022_2023.xlsx`
-
-El archivo `data/checksums.json` contiene los hashes SHA-256 utilizados para comprobar la integridad de las fuentes y del dataset procesado.
-
-Para reproducir el preprocesamiento desde los datos originales, es necesario contar con los tres Excel. El script comprueba automáticamente sus hashes antes de procesarlos. No se deben modificar los archivos ni actualizar los hashes para ocultar una diferencia.
-
-El Excel externo de evaluación oculta no está incluido ni se necesita para reproducir las fases de desarrollo. Para utilizar el predictor con el modelo ya registrado solo se necesita el Excel que se desea predecir, además de los artefactos versionados del repositorio.
-
-## Estructura del proyecto
+Los Excel originales se obtienen del aula virtual de la materia y se copian a `data/`, con los nombres usados en este proyecto (diferentes de los indicados en la consigna):
 
 ```text
-tp-final-cervecera/
-├── data/
-│   ├── checksums.json
-│   └── processed/
-│       ├── dataset_final.csv
-│       └── data_lineage.json
-├── models/
-│   ├── modelo_v1.0.0.pkl
-│   └── model_registry.json
-├── notebooks/
-│   ├── eda.ipynb
-│   ├── preprocesamiento.ipynb
-│   ├── modelado.ipynb
-│   └── SHA256SUMS.txt
-├── src/
-│   ├── preprocessing_pipeline.py
-│   ├── train_model.py
-│   ├── diagnostico_validacion.py
-│   ├── predict.py
-│   └── probar_robustez_predict.py
-├── results/
-│   ├── experiment_logs.csv
-│   ├── lasso_coeficientes.csv
-│   ├── lasso_validation_predicciones.csv
-│   ├── predicciones.csv
-│   └── figures/
-├── requirements.txt
-├── .gitignore
-└── README.md
+data/Totalizadores Planta 2020_2022.xlsx
+data/Totalizadores Planta - 2021_2023.xlsx
+data/Totalizadores Planta 2022_2023.xlsx
 ```
 
-Los tres Excel deben agregarse localmente en `data/`. El EDA también genera `data/consolidado_ee_unificado_inicial.csv`, que no se versiona. El árbol muestra los archivos principales del proyecto; los archivos temporales de comprobación no forman parte de la entrega.
+No se versionan los Excel. El entrenamiento utiliza exclusivamente estas tres fuentes y verifica sus hashes SHA-256 contra `data/checksums.json`. No se deben modificar los hashes para aceptar fuentes distintas. El Excel oculto 2024–2025 se reserva para la evaluación de la cátedra.
 
-## Fase 1: Análisis Exploratorio de Datos
+Para verificar las fuentes sin entrenar:
 
-Se analizaron los registros históricos de consumo energético industrial para identificar patrones, distribuciones, valores faltantes, registros anómalos e inconsistencias temporales.
+```bash
+python -c "import sys; sys.path.insert(0, 'src'); import preprocessing_pipeline as pp; pp.verificar_fuentes()"
+```
 
-Los resultados del EDA se utilizaron para justificar las decisiones de limpieza y construcción de características de la Fase 2.
+El dataset procesado de v2.0.0 y su manifiesto se guardan en `data/processed/v2.0.0/`. Los artefactos anteriores de v1.0.0 se conservan por trazabilidad. El registro identifica el dataset de cada versión; no debe confundirse el CSV histórico de v1.0.0 con el de v2.0.0.
 
-Abrir `notebooks/eda.ipynb` con el kernel `cervecera_env` y ejecutar todas las celdas en orden. El notebook requiere los tres Excel originales y genera el consolidado inicial de electricidad y su registro de integridad.
+## 3. Predecir con el modelo existente
 
-## Fase 2: Preprocesamiento y Selección de Variables
+No es necesario disponer de los tres Excel históricos ni repetir el entrenamiento. Se necesita el modelo serializado, el registro y el Excel compatible que se desea predecir. Usar únicamente archivos de modelo propios y de procedencia confiable.
 
-El procesamiento incluye:
+```bash
+python src/predict.py "data/Totalizadores Planta de Cerveza 2024_2025.xlsx" --version 2.0.0
+```
 
-1. **Limpieza:** control de jornadas incompletas, reinicios incorrectos de totalizadores, descensos anómalos y valores extremos.
-2. **Integración:** consolidación de los registros diarios provenientes de las distintas áreas industriales.
-3. **Tratamiento de faltantes:** eliminación de variables con exceso de valores ausentes, imputación mediante medianas de entrenamiento e incorporación de indicadores de ausencia.
-4. **Ingeniería de características:** variables de calendario, lags, promedios móviles, ratios entre consumos, indicadores de eficiencia respecto de metas e interacciones.
-5. **Selección de variables:** comparación entre importancia de características con Random Forest y regularización LASSO.
-6. **Preparación final:** generación del dataset procesado sin aplicar escalado previo.
+El nombre anterior es un ejemplo del archivo oculto; reemplazarlo por su ruta real. La opción `--version` acepta `2.0.0` o `v2.0.0`. Sin ella, el predictor usa la entrada `latest` del registro, que debe apuntar a una versión compatible con el código actual. La versión v1.0.0 requiere su código histórico.
 
-Los parámetros de limpieza e imputación se calculan usando Train y se reutilizan en las demás particiones. Las funciones de aplicación de las transformaciones se comparten con el predictor, sin volver a estimar parámetros sobre los datos de entrada.
+Opciones:
 
-Se utiliza el cierre diario de las 23:59. Las características del día D se alinean con el consumo del día calendario D+1; no se utiliza como objetivo el siguiente registro disponible cuando hay un salto de fechas.
+```bash
+python src/predict.py "data/nuevo.xlsx" --version 2.0.0 --output results/predicciones_verificacion.csv --sin-evaluar
+```
 
-### División temporal
+El MAE se informa por defecto si existen cierres observados válidos de D+1; con `--sin-evaluar` solo se generan predicciones. Las etiquetas no se usan para ajustar el modelo en inferencia.
 
-Los datos se dividen cronológicamente, sin mezclarlos aleatoriamente:
+**Contrato de entrada.** El predictor obtiene las dependencias del modelo ajustado. Para v2.0.0, las hojas y columnas requeridas son:
 
-| Conjunto | Observaciones | Proporción aproximada |
-|---|---:|---:|
-| Train | 736 | 70 % |
-| Validation | 157 | 15 % |
-| Test | 159 | 15 % |
-| **Total** | **1.052** | **100 %** |
+| Hoja | Columnas (además de `DIA` y `HORA`) |
+|---|---|
+| Consolidado EE | `Frio (Kw)`, `Linea 4 (Kw)` |
+| Totalizadores Energia | `KW Secador Kaeser`, `KW Mycom 7`, `KW Cond 5. 6 y 9`, `KW Cond 11. 12 y 13`, `KW Mycom 6`, `Kw Molino` |
+| Consolidado Aire | `Aire Envasado (M3)`, `Totaliador_Aire_L4` |
+| Consolidado GasVapor | `Tot Vap Lav L3 / Hora`, `Tot_Vapor_CIP_Bodega` |
 
-Se eliminaron dos observaciones en las fronteras temporales para evitar solapamientos entre fechas objetivo y fechas de las particiones siguientes.
+Las hojas y columnas se buscan por nombre, no por posición. Se permiten hojas y columnas adicionales y cambios de orden. Si falta un requisito, el script informa qué falta y termina con error. Para consultar el contrato del modelo registrado:
 
-### Selección de variables
+```bash
+python -c "import sys; sys.path.insert(0, 'src'); import predict, preprocessing_pipeline as pp; p,_=predict.load_model('2.0.0'); print(pp.columnas_requeridas(p['preparacion']))"
+```
 
-Se evaluaron 163 características mediante Random Forest y LASSO. Se seleccionó un conjunto final de **22 variables** utilizando el rendimiento en Validation.
+**Salida:** `results/predicciones.csv`, con una fila por jornada válida y dos columnas: `fecha` (día D) y `prediccion_frio_kw` (predicción para D+1). Se ordena por fecha, sin duplicados ni predicciones no finitas. Las jornadas sin objetivo observado pueden recibir predicción, pero no integran el MAE.
 
-El modelo LASSO reducido, con `alpha=300`, obtuvo:
+## 4. Reproducir el desarrollo
 
-- RMSE de Validation: **2.961,56**
-- MAE de Validation: **2.365,00**
+Se recomienda un clon de verificación independiente, con los tres Excel originales y el entorno instalado. No sobrescribir los artefactos oficiales.
 
-Estos valores corresponden al proceso de selección y no representan una evaluación final independiente.
+Abrir los notebooks en orden (`eda.ipynb`, `preprocesamiento.ipynb`, `modelado.ipynb`):
 
-El conjunto de Test se reserva para la evaluación final del modelo.
+```bash
+python -m jupyter notebook notebooks/
+```
 
-### Escalado
-
-El archivo procesado se guarda sin normalizar ni estandarizar.
-
-Cuando el modelo requiere escalado, se utiliza `StandardScaler` dentro de un `Pipeline` de scikit-learn, ajustado exclusivamente con los datos de entrenamiento.
-
-## Ejecución del preprocesamiento
-
-Desde la raíz del proyecto, con el entorno activado:
+El preprocesamiento se puede ejecutar desde la terminal. Sin destino, trabaja en memoria; con `--destino` exporta a un directorio nuevo o vacío:
 
 ```bash
 python src/preprocessing_pipeline.py
+python src/preprocessing_pipeline.py --destino data/verificacion_preprocesamiento
 ```
 
-El script verifica las fuentes originales, ejecuta las transformaciones, prepara las particiones temporales y genera los entregables. Al ejecutarse vuelve a escribir `dataset_final.csv`, `data_lineage.json` y `checksums.json`. Para verificar la reproducibilidad sin alterar los artefactos oficiales, ejecutar este procedimiento en un clon independiente.
+La preparación utiliza cierres de 23:59, control de totalizadores, consolidación de fuentes, calendario consecutivo candidato, imputación histórica, lags, medias móviles, variables intradiarias, calendario D+1 y selección LASSO/Random Forest. Se recuperan cierres estimados exclusivamente como predictores, nunca como etiquetas. El target se alinea con el día calendario D+1 y no con el siguiente registro disponible.
 
-También se puede consultar y ejecutar el procedimiento documentado en:
+| Partición | Filas | Características |
+|---|---:|---:|
+| Train | 759 | 20 |
+| Validation | 162 | 20 |
+| Test interno | 163 | 20 |
+| Total | 1084 | 20 |
 
-`notebooks/preprocesamiento.ipynb`
+Se purgan los pares que cruzan fronteras temporales. El CSV se guarda sin escalar; los modelos lineales incorporan `StandardScaler` en su pipeline. Los transformadores y la selección se ajustan dentro de cada fold temporal. Para el modelo final se reajustan con Train + Validation (921 pares). Las características del dataset exportado corresponden al ajuste Train y pueden diferir de las seleccionadas para el modelo final.
 
-Para ejecutarlo en VS Code, seleccionar el kernel `cervecera_env` y utilizar **Restart Kernel and Run All**, después de generar los datos mediante el script.
-
-## Archivos generados
-
-**`data/processed/dataset_final.csv`**
-
-Dataset procesado sin escalar, con 1.052 observaciones y 27 columnas: 22 características, el objetivo y cuatro columnas adicionales de identificación y metadatos.
-
-**`data/processed/data_lineage.json`**
-
-Registro de las fuentes originales, transformaciones realizadas, fechas, parámetros de entrenamiento, particiones y características seleccionadas.
-
-**`data/checksums.json`**
-
-Registro de hashes SHA-256 para controlar la integridad de los archivos.
-
-## Reproducibilidad
-
-El procesamiento utiliza particiones cronológicas, reglas de transformación definidas a partir de Train y semillas fijas para los métodos de selección que involucran aleatoriedad.
-
-El dataset generado puede verificarse mediante su checksum SHA-256, registrado tanto en `data/checksums.json` como en `data/processed/data_lineage.json`. El entrenamiento verifica el hash del CSV normalizando los saltos de línea a LF.
-
-La reproducción de los experimentos y del entrenamiento final se explica en la Fase 3. La comprobación completa de instalación y ejecución en una máquina independiente sigue siendo una validación previa a la entrega, no un resultado ya demostrado.
-
-## Fase 3: Entrenamiento y Versionado de Modelos
-
-Se entrenaron y compararon diferentes modelos de regresión para predecir el consumo de refrigeración del día siguiente, utilizando las 22 características seleccionadas durante el preprocesamiento.
-
-### Modelos evaluados
-
-Se implementaron dos modelos de referencia obligatorios:
-
-- **Persistencia:** predice para mañana el mismo consumo observado hoy.
-- **Media móvil de 7 días:** utiliza el promedio del consumo de los siete días calendario hasta el día actual. Cuando hay fechas faltantes, considera los días disponibles.
-
-Posteriormente se entrenaron cinco alternativas:
-
-- Ridge Regression.
-- LASSO Regression.
-- Random Forest Regressor.
-- XGBoost.
-- LightGBM.
-
-Para Random Forest, XGBoost y LightGBM se utilizó Optuna con `TPESampler` y semilla 42 para optimizar los hiperparámetros.
-
-La selección del modelo se realizó minimizando el MAE sobre Validation, manteniendo Test reservado para la evaluación final.
-
-### Resultados en Validation
-
-| Modelo | MAE | RMSE | R² |
-|---|---:|---:|---:|
-| LASSO | 2365.00 | 2961.56 | 0.447 |
-| Media móvil de 7 días | 2492.70 | 3282.50 | 0.321 |
-| Ridge | 2494.85 | 3087.42 | 0.399 |
-| Random Forest | 2540.33 | 3110.43 | 0.390 |
-| XGBoost | 2581.72 | 3144.04 | 0.377 |
-| LightGBM | 2607.13 | 3231.81 | 0.342 |
-| Persistencia | 2739.85 | 3419.28 | 0.263 |
-
-El modelo seleccionado fue **LASSO con alpha = 300**, al obtener el menor MAE de validación.
-
-La mejora respecto del mejor baseline fue aproximadamente del 5,1 %.
-
-### Diagnóstico del modelo
-
-Se realizó un análisis de residuos, distribución de errores, evolución temporal, comparación de predicciones frente a valores reales e interpretación de los coeficientes del modelo.
-
-El análisis identificó una tendencia moderada a sobreestimar el consumo, especialmente en algunos días con consumos reales reducidos.
-
-Los resultados y gráficos se encuentran en `results/` y se documentan en `notebooks/modelado.ipynb`.
-
-### Registro y versionado
-
-Una vez seleccionado el mejor modelo, LASSO se reentrenó con Train + Validation, utilizando 893 observaciones y 22 características.
-
-Se generaron los siguientes archivos:
-
-- `models/modelo_v1.0.0.pkl`: modelo serializado con StandardScaler y LASSO.
-- `models/model_registry.json`: versión, hiperparámetros, métricas de validación, características, fecha y commit de entrenamiento.
-- `results/experiment_logs.csv`: seguimiento de experimentos con hiperparámetros y métricas.
-
-Las métricas de Validation registradas corresponden al modelo entrenado exclusivamente con Train, antes del reentrenamiento final.
-
-### Ejecución
-
-El repositorio incluye el modelo final y el historial de experimentos. Para generar predicciones con esa versión no hace falta reentrenar ni repetir la búsqueda de hiperparámetros.
-
-Para repetir los experimentos, preferentemente en un clon de verificación:
+Para reproducir la búsqueda sin guardar otra versión:
 
 ```bash
 python src/train_model.py
 ```
 
-El script agrega nuevas ejecuciones a `results/experiment_logs.csv`; no reemplaza el historial existente.
+Se comparan persistencia, media móvil, Ridge, LASSO, Random Forest, XGBoost y LightGBM. Se prueban 36 configuraciones (18 por objetivo: nivel y cambio) mediante tres folds temporales y se selecciona por MAE en Validation. La semilla es 42 para los estimadores aleatorios utilizados.
 
-Para generar el diagnóstico del modelo seleccionado:
-
-```bash
-python src/diagnostico_validacion.py
-```
-
-### Reproducir el entrenamiento final sin sobrescribir el modelo oficial
-
-`--finalizar` utiliza el historial de experimentos para identificar el ganador y reproduce las métricas de Validation antes de ajustar el modelo con Train + Validation. No repite Optuna ni evalúa Test.
-
-El comando no puede ejecutarse directamente sobre un clon que ya contiene `modelo_v1.0.0.pkl` y su entrada en el registro: el script protege las versiones existentes y no permite sobrescribirlas. Para verificar el entrenamiento, usar un clon independiente del repositorio (no el directorio de trabajo habitual).
-
-Desde el directorio que contiene el repositorio original, con el entorno activado:
+Para reproducir también el registro y la evaluación interna, **solo en un clon de verificación**, utilizar un identificador libre (por ejemplo, 2.0.1, si no existe):
 
 ```bash
-git clone https://github.com/MaximoZanetta/tp-final-cervecera.git tp-final-reproduccion
-cd tp-final-reproduccion
+python src/train_model.py --version 2.0.1
 ```
 
-Verificar que los archivos críticos del entrenamiento estén limpios:
+Este comando agrega registros a `results/experiment_logs.csv`, genera el dataset y linaje de esa versión, guarda el modelo y actualiza el registro. No sobrescribe versiones existentes. La copia de verificación no debe publicarse ni activarse como una versión oficial. Se esperan métricas equivalentes; el timestamp y la serialización pueden diferir. No se utilizará el Test interno para elegir nuevas configuraciones.
+
+## 5. Verificaciones
+
+Prueba de equivalencia entre entrenamiento y predictor usando los tres Excel históricos y el intervalo de Test interno:
 
 ```bash
-git status --short -- src/train_model.py requirements.txt data/processed/dataset_final.csv data/checksums.json
+python src/predict.py "data/Totalizadores Planta 2020_2022.xlsx" "data/Totalizadores Planta - 2021_2023.xlsx" "data/Totalizadores Planta 2022_2023.xlsx" --version 2.0.0 --desde 2023-05-07 --hasta 2023-10-23 --corte-lectura 2023-10-26 --evaluar --output results/predicciones_verificacion.csv
 ```
 
-El comando no debe mostrar cambios. Si se regeneraron datos y hay diferencias, primero investigarlas; no registrar un modelo con datos distintos de los esperados.
+Resultado local comprobado: 166 predicciones, 163 pares con objetivo observado y MAE 2930,67. La prueba comprueba consistencia del pipeline, no desempeño independiente.
 
-Únicamente dentro de este clon de verificación, eliminar las copias del modelo y del registro (en Windows CMD):
+Pruebas de robustez locales superadas (7/7): Excel sintético válido, extras, columnas reordenadas, incorporación de días futuros sin cambiar predicciones anteriores en el caso ensayado, hoja faltante, columna faltante y versión inexistente. Se realizaron mediante un script temporal externo al repositorio. La instalación y reproducción desde un clon limpio todavía deben verificarse antes de la entrega.
 
-```cmd
-del models\modelo_v1.0.0.pkl
-del models\model_registry.json
-python src/train_model.py --finalizar
-```
-
-El script volverá a crear ambos archivos. No hace falta volver a ejecutar todos los experimentos porque el clon ya contiene `results/experiment_logs.csv`. El modelo oficial y su registro en el repositorio original permanecen intactos.
-
-Se espera reproducir el MAE de Validation de aproximadamente 2365 y el ajuste con 893 filas. La fecha y el commit del nuevo registro pueden diferir de los del artefacto oficial. No publicar ni commitear esta copia como si fuera la versión oficial. Eliminar el clon de verificación cuando termine la prueba.
-
-El análisis también puede consultarse en `notebooks/modelado.ipynb`.
-
-**El conjunto de Test todavía no fue utilizado para la evaluación del modelo.**
-
-## Fase 4: Pipeline de predicción
-
-Se implementó `src/predict.py`, que permite predecir el consumo eléctrico de refrigeración del día siguiente (D+1) a partir de un archivo Excel con mediciones industriales del día D.
-
-### Ejecución
-
-Con el entorno instalado y activado, ejecutar el predictor desde la raíz del proyecto:
+El predictor comprueba el SHA-256 del `.pkl`. Para comprobar adicionalmente el dataset y el modelo registrados:
 
 ```bash
-python src/predict.py "data/Totalizadores Planta - 2021_2023.xlsx"
+python -c "import json,hashlib; from pathlib import Path; r=json.loads(Path('models/model_registry.json').read_text(encoding='utf-8'))['models']['v2.0.0']; assert hashlib.sha256(Path(r['dataset']).read_bytes()).hexdigest()==r['dataset_sha256']; assert hashlib.sha256(Path(r['path']).read_bytes()).hexdigest()==r['modelo_sha256']; print('SHA-256 OK')"
 ```
 
-El script carga automáticamente la última versión del modelo indicada en `models/model_registry.json`, comprueba su integridad y aplica las transformaciones compartidas de `src/preprocessing_pipeline.py` mediante `load_and_preprocess()`. Usa los parámetros aprendidos en Train que están guardados en `data/processed/data_lineage.json`, y respeta el orden de las características del registro. El escalado se realiza dentro del modelo serializado.
+## 6. Estructura principal
 
-Para elegir explícitamente la versión y guardar el resultado sin sobrescribir el CSV oficial:
-
-```bash
-python src/predict.py "data/Totalizadores Planta - 2021_2023.xlsx" --version v1.0.0 --salida results/predicciones_verificacion.csv
+```text
+data/
+  checksums.json
+  processed/
+    dataset_final.csv          # legado v1.0.0
+    data_lineage.json          # legado v1.0.0
+    v2.0.0/
+      dataset_final.csv
+      data_lineage.json
+      checksums.json
+models/
+  modelo_v1.0.0.pkl
+  modelo_v2.0.0.pkl
+  model_registry.json
+notebooks/
+  eda.ipynb
+  preprocesamiento.ipynb
+  modelado.ipynb
+src/
+  auxiliar_functions.py
+  preprocessing_pipeline.py
+  train_model.py
+  predict.py
+results/
+  experiment_logs.csv
+  predicciones.csv
+.gitignore
+.gitattributes
+README.md
+requirements.txt
+consigna.md
 ```
 
-### Formato de entrada
+## 7. Versionado y limitaciones
 
-El Excel debe contener las hojas necesarias para reconstruir las características del modelo:
+El registro conserva hiperparámetros, características, métricas, rutas, hashes y el commit informado al entrenar. El `.pkl` v2.0.0 incluye el estimador, los transformadores ajustados, el detector y contexto histórico para las ventanas temporales. Su distribución requiere que esté autorizado incluir ese contexto industrial. La activación de `latest`, la trazabilidad del commit de entrenamiento y el tag semántico deben quedar verificados al cerrar la revisión.
 
-- Consolidado EE
-- Consolidado Produccion
-- Consolidado Agua
-- Consolidado GasVapor
-- Consolidado Aire
+La reconstrucción de fechas es una hipótesis respaldada por el solapamiento de fuentes, no una certificación del calendario absoluto (incluida la excepción de agosto de 2023). La comparación interna reportó una mejora de solo 2,79 % frente a la media móvil; no supera el umbral práctico de reemplazo de 372 unidades de MAE estimado en Validation. No se interpreta el error de predicción como ahorro energético. El nombre de la variable y las métricas siguen la convención de la consigna; se trabaja con cierres acumulados diarios.
 
-Se permiten hojas y columnas adicionales, así como cambios en su orden. El script identifica las columnas por nombre y produce mensajes descriptivos cuando falta información requerida.
-
-### Formato de salida
-
-El resultado se guarda en:
-
-`results/predicciones.csv`
-
-Contiene dos columnas:
-
-- `fecha`: fecha del día D.
-- `prediccion_frio_kw`: consumo de refrigeración estimado para D+1.
-
-Se genera una fila por cada jornada que supera los controles de calidad y dispone de las características necesarias. Las fechas de salida se ordenan y no se duplican.
-
-### Validaciones
-
-Para verificar la estructura del Excel y la carga del modelo:
-
-```bash
-python src/predict.py "data/Totalizadores Planta - 2021_2023.xlsx" --validar
-```
-
-Para auditar los registros diarios:
-
-```bash
-python src/predict.py "data/Totalizadores Planta - 2021_2023.xlsx" --auditar
-```
-
-Para verificar las características generadas:
-
-```bash
-python src/predict.py "data/Totalizadores Planta - 2021_2023.xlsx" --caracteristicas
-```
-
-Para comparar las características reconstruidas con las fechas comunes de Train, sin consultar las etiquetas:
-
-```bash
-python src/predict.py "data/Totalizadores Planta - 2021_2023.xlsx" --comparar-train
-```
-
-### Pruebas de robustez
-
-Ejecutar:
-
-```bash
-python src/probar_robustez_predict.py
-```
-
-Se verificaron cinco casos:
-
-1. Excel con hojas y columnas adicionales o reordenadas.
-2. Falta de una columna obligatoria.
-3. Falta de una hoja obligatoria.
-4. Solicitud de una versión inexistente del modelo.
-5. Generación de predicciones sobre datos sintéticos válidos.
-
-Resultado: **5/5 pruebas correctas**.
-
-### Resultados obtenidos
-
-Con el Excel histórico `Totalizadores Planta - 2021_2023.xlsx`:
-
-- Modelo: LASSO v1.0.0.
-- Características utilizadas: 22.
-- Días predichos: 568.
-- Fechas duplicadas: 0.
-- Predicciones no finitas: 0.
-
-Estas pruebas verifican el funcionamiento del pipeline. No constituyen una evaluación del desempeño sobre el conjunto Test, que permanece reservado para la evaluación final.
-
-Después de refactorizar `preprocessing_pipeline.py` y `predict.py` para compartir transformaciones, se repitieron las cinco pruebas de robustez y se compararon las 568 predicciones del Excel histórico con el CSV original mediante `pd.testing.assert_frame_equal(..., check_exact=True)`. Las cinco pruebas pasaron y los dos CSV coincidieron exactamente.
-
-Para repetir la comparación, generar primero `results/predicciones_verificacion.csv` con el comando anterior y ejecutar:
-
-```bash
-python -c "import pandas as pd; a=pd.read_csv('results/predicciones.csv'); b=pd.read_csv('results/predicciones_verificacion.csv'); pd.testing.assert_frame_equal(a,b,check_exact=True); print('Predicciones identicas')"
-```
-
-Esta verificación no calcula métricas de Test. La equivalencia del dataset regenerado tras la refactorización y la evaluación final sobre Test se comprueban por separado.
-
-## Orden recomendado de reproducción
-
-**Usar el modelo existente:** clonar, configurar el entorno, colocar un Excel compatible en `data/`, ejecutar `src/probar_robustez_predict.py` y luego `src/predict.py`. No es necesario ejecutar el EDA ni reentrenar.
-
-**Reproducir el desarrollo completo:** clonar en una carpeta independiente, configurar el entorno, obtener los tres Excel, ejecutar `eda.ipynb`, ejecutar `src/preprocessing_pipeline.py`, comprobar el dataset contra la versión oficial, consultar `preprocesamiento.ipynb`, repetir los experimentos con `src/train_model.py`, generar el diagnóstico con `src/diagnostico_validacion.py` y reproducir el modelo final siguiendo la sección de entrenamiento final (en el mismo clon de verificación, siempre que los archivos críticos estén limpios). Finalmente, ejecutar las pruebas de robustez y el predictor. Los cambios de artefactos en este clon no deben publicarse como una nueva versión oficial.
-
-El Test interno permanece reservado para una única evaluación final, después de congelar el modelo. El Test oculto externo será evaluado por la cátedra. Los resultados de Validation y las pruebas de funcionamiento no sustituyen esas evaluaciones.
+El criterio decisivo pendiente es la evaluación con el Excel oculto 2024–2025 de la cátedra: superar ambos baselines y obtener MAE < 3000. Los notebooks documentan los experimentos y las decisiones metodológicas.
