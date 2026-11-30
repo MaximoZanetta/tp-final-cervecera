@@ -1,5 +1,5 @@
 {
-  "latest": "v1.0.0",
+  "latest": "v2.0.0",
   "models": {
     "v1.0.0": {
       "version": "v1.0.0",
@@ -53,9 +53,96 @@
         "GasVapor | Vapor Envasado (Kg)",
         "GasVapor | Vapor Servicio (Kg)"
       ],
-      "dataset": "data/processed/dataset_final.csv",
+      "dataset": "data/processed/v1.0.0/dataset_final.csv",
       "dataset_sha256_normalizado": "6ff74dd79ae0b5dece4944e1f5b4cb5723c2b700be2785863fd54083a4bf1d3c",
       "modelo_sha256": "c7fb9b32db930fb91eb8e6f05a10597fa7c94879a3220d6395768940e5ee8e9d"
+    },
+    "v2.0.0": {
+      "version": "v2.0.0",
+      "modelo": "LASSO",
+      "path": "models/modelo_v2.0.0.pkl",
+      "fecha_entrenamiento_utc": "2026-11-30T03:14:06+00:00",
+      "training_script": "src/train_model.py",
+      "git_commit": "260b42f441dca1e8673787eaada1ba41bd409d5c",
+      "semilla": 42,
+      "hiperparametros": {
+        "alpha": 100,
+        "objetivo": "nivel"
+      },
+      "metricas_validation": {
+        "MAE": 1911.9472210023546,
+        "RMSE": 2506.9736403098627,
+        "R2": 0.60532271328182
+      },
+      "metricas_test_interno": {
+        "Persistencia": {
+          "MAE": 3287.6257668711655,
+          "RMSE": 4273.380310972637,
+          "R2": 0.4665424611631419
+        },
+        "Media móvil 7d": {
+          "MAE": 3014.6856266432956,
+          "RMSE": 3981.795501949036,
+          "R2": 0.5368574624242708
+        },
+        "LASSO": {
+          "MAE": 2930.668486251903,
+          "RMSE": 3846.2766237475084,
+          "R2": 0.5678467351432768
+        }
+      },
+      "reentrenamiento": {
+        "particiones": [
+          "train",
+          "validation"
+        ],
+        "filas": 921,
+        "rango": [
+          "2020-07-01",
+          "2023-05-05"
+        ]
+      },
+      "features": [
+        "Media | Frio 14d",
+        "frio_ultimas_3h",
+        "frio_ultimas_12h",
+        "frio_ultimas_6h",
+        "Calendario | mes_sin",
+        "Energia | KW Secador Kaeser",
+        "Calendario | mes_cos",
+        "Mycom | KW Mycom 7",
+        "Energia | KW Cond 5. 6 y 9",
+        "GasVapor | Tot Vap Lav L3 / Hora",
+        "Lag | Frio D-7",
+        "Aire | Aire Envasado (M3)",
+        "EE | Linea 4 (Kw)",
+        "Aire | Totaliador_Aire_L4",
+        "Calendario | dia_4",
+        "Energia | KW Cond 11. 12 y 13",
+        "Mycom | KW Mycom 6",
+        "Calendario | fin_semana",
+        "Energia | Kw Molino",
+        "GasVapor | Tot_Vapor_CIP_Bodega"
+      ],
+      "modelo_sha256": "2f89662abe360df59ee946264385ed7c9e92f2e2463ec82d044475a876c463e0",
+      "dataset": "data/processed/v2.0.0/dataset_final.csv",
+      "dataset_sha256": "9d4577ba05e61815a63f3a7eb6f34b73c48ac8ba8e5dc5803d8982b2d3bd67a3",
+      "nota_dataset": "Exportación sin escalar con preparación Train; el modelo final reajusta selección y preparación en Train+Validation.",
+      "umbral_reemplazo": {
+        "referencia": "Media móvil 7d",
+        "candidato": "LASSO",
+        "n": 162,
+        "bloque_dias": 7,
+        "replicas": 5000,
+        "mejora_MAE": 513.0513607142826,
+        "IC95_inferior": 141.4605506001316,
+        "IC95_superior": 835.2868827148519,
+        "umbral_MAE": 372.0,
+        "supera_umbral": true
+      },
+      "test_interno_reutilizado": true,
+      "test_oculto_utilizado": false,
+      "estado": "validado_predictor"
     }
   }
 }

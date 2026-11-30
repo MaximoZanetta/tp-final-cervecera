@@ -1,8 +1,8 @@
 {
   "estado": "historico_70_15_15",
-  "fecha_utc": "2026-11-29T19:26:07+00:00",
+  "fecha_utc": "2026-11-30T03:13:39+00:00",
   "script": "src/preprocessing_pipeline.py",
-  "script_sha256": "e39c8247ae4c53cef6fb0c7ad2117b4e0bb577d7f9bad9433eae2b42bea84653",
+  "script_sha256": "c0cd3bfc8434e4c6baa7bed5db4b4333d2442640e6c7932e9dfeb14e00a949c3",
   "fuentes": {
     "Totalizadores Planta 2020_2022.xlsx": "7bb3474c1686712eed9634b1afc757540766dad56c15580a866a3145ad9c53d7",
     "Totalizadores Planta - 2021_2023.xlsx": "b4dbfacd0fd8d7720ec6dfc09dc593fac479d78a7c17ea671692590dc85f90fb",
