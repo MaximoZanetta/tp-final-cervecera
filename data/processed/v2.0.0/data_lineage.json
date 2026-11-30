@@ -1,0 +1,95 @@
+{
+  "estado": "historico_70_15_15",
+  "fecha_utc": "2026-11-29T19:26:07+00:00",
+  "script": "src/preprocessing_pipeline.py",
+  "script_sha256": "e39c8247ae4c53cef6fb0c7ad2117b4e0bb577d7f9bad9433eae2b42bea84653",
+  "fuentes": {
+    "Totalizadores Planta 2020_2022.xlsx": "7bb3474c1686712eed9634b1afc757540766dad56c15580a866a3145ad9c53d7",
+    "Totalizadores Planta - 2021_2023.xlsx": "b4dbfacd0fd8d7720ec6dfc09dc593fac479d78a7c17ea671692590dc85f90fb",
+    "Totalizadores Planta 2022_2023.xlsx": "aba9f9ff11e6fa477af282f14a88354f8a55c782941d5a4eb403e4c742e6df98"
+  },
+  "fechas_absolutas_certificadas": false,
+  "test_interno_reutilizado": true,
+  "test_oculto_utilizado": false,
+  "nota_calendario": "Calendario consecutivo candidato; excepción agosto 2023 no certificada. No se modifican etiquetas para optimizar MAE.",
+  "detector": {
+    "piso": 5854.140000000003,
+    "p99": 1951.380000000001,
+    "n_calibracion": 568,
+    "fin_calibracion": "2022-03-01"
+  },
+  "configuracion": {
+    "extremos": "p99",
+    "grupo": "completo",
+    "imputacion": "historica",
+    "k": 20,
+    "selector": "lasso"
+  },
+  "variables": [
+    "Media | Frio 14d",
+    "frio_ultimas_3h",
+    "Calendario | mes_cos",
+    "frio_ultimas_12h",
+    "frio_ultimas_6h",
+    "Energia | KW Secador Kaeser",
+    "Calendario | mes_sin",
+    "Energia | KW Cond 5. 6 y 9",
+    "GasVapor | Tot Vap Lav L3 / Hora",
+    "Mycom | KW Mycom 7",
+    "Aire | Totaliador_Aire_L4",
+    "Energia | Kw Molino",
+    "Energia | KW Cond 11. 12 y 13",
+    "Agua | Agua Bodega (Hl)",
+    "EE | Linea 4 (Kw)",
+    "Agua | FC L1 y L2",
+    "Mycom | KW Mycom 6",
+    "Lag | Frio D-7",
+    "Calendario | fin_semana",
+    "Calendario | dia_5"
+  ],
+  "cortes": {
+    "inicio_val": "2022-11-16",
+    "inicio_test": "2023-05-07",
+    "purgados": 2
+  },
+  "shapes": {
+    "train": [
+      759,
+      20
+    ],
+    "val": [
+      162,
+      20
+    ],
+    "test": [
+      163,
+      20
+    ]
+  },
+  "rangos": {
+    "train": [
+      "2020-07-01",
+      "2022-11-14"
+    ],
+    "val": [
+      "2022-11-16",
+      "2023-05-05"
+    ],
+    "test": [
+      "2023-05-07",
+      "2023-10-23"
+    ]
+  },
+  "pasos": [
+    "Segmentación y consolidación",
+    "Control físico y detector fijo calibrado en Train",
+    "Cierres estimados solo para predictores",
+    "Integración y alias",
+    "Target observado D+1",
+    "Partición cronológica y purga",
+    "Ajuste de limpieza, ingeniería y selección en Train"
+  ],
+  "escalado": false,
+  "nota": "Para CV usar base diaria y reajustar por fold; no usar CSV seleccionado previamente.",
+  "checksum_dataset": "9d4577ba05e61815a63f3a7eb6f34b73c48ac8ba8e5dc5803d8982b2d3bd67a3"
+}
